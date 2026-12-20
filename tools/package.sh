@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds a Thunderstore-format zip (works with r2modman / Thunderstore Mod Manager "Install local mod";
+# Builds a Thunderstore-format zip (works with r2modman / Thunderstore Mod Manager "Import local mod";
 # the "author" field is r2modman's recommended way to import early builds).
 # Usage: ./tools/package.sh   (run `dotnet build -c Release` first)
 set -euo pipefail
