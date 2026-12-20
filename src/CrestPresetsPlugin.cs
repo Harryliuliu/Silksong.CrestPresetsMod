@@ -15,7 +15,7 @@ public class CrestPresetsPlugin : BaseUnityPlugin, ISaveDataMod<PresetSaveData>
 {
     public const string Id = "io.github.harryliuliu.crestpresets";
     public const string Name = "CrestPresets";
-    public const string Version = "0.2.0";
+    public const string Version = "0.3.0";
 
     internal static CrestPresetsPlugin Instance { get; private set; } = null!;
     internal static ManualLogSource Log { get; private set; } = null!;
@@ -139,45 +139,28 @@ internal static class Text
         }
     }
 
-    public static string Presets => Zh ? "预设" : "Presets";
-    public static string HoldToSave => Zh ? "按住保存" : "Hold to save";
-    public static string PresetLabel(int i) => (Zh ? "预设 " : "Preset ") + Roman(i);
+    public static string Presets => Zh ? "切换预设" : "Change Preset";
+    public static string HoldToSave => Zh ? "保存预设" : "Save Preset";
+    public static string PresetLabel(int i) => Zh ? "预设" + Number(i) : "Preset " + (i + 1);
 
+    /// <summary>Text under the crest in the preset view. Tools and shared slots are shown as icons, not text.</summary>
     public static string Summary(LoadoutSnapshot? snap, bool lastUsed)
     {
         if (snap == null)
         {
             return Zh
-                ? "这个预设还是空的。\n按住「按住保存」对应的按键，把这个纹章当前的配装存进来。"
-                : "This preset is empty.\nHold the save button to store this crest's current loadout here.";
+                ? "这个预设还是空的\n按住「保存预设」把当前配装存进来"
+                : "This preset is empty\nHold \"Save Preset\" to store the current loadout";
         }
-        var tools = new System.Collections.Generic.List<string>();
-        foreach (var name in snap.CrestTools) if (!string.IsNullOrEmpty(name)) tools.Add(ToolName(name));
-        var shared = new System.Collections.Generic.List<string>();
-        foreach (var kv in snap.SharedTools) if (!string.IsNullOrEmpty(kv.Value)) shared.Add(ToolName(kv.Value));
-
-        string sep = Zh ? "、" : ", ";
-        string text = tools.Count > 0 ? string.Join(sep, tools) : (Zh ? "（纹章槽为空）" : "(no crest tools)");
-        if (shared.Count > 0) text += "\n" + (Zh ? "共享槽：" : "Shared: ") + string.Join(sep, shared);
-        if (lastUsed) text += "\n" + (Zh ? "上次使用的预设" : "Last used");
-        return text;
+        return lastUsed ? (Zh ? "上次使用的预设" : "Last used preset") : string.Empty;
     }
 
-    private static string ToolName(string name)
-    {
-        var tool = ToolItemManager.GetToolByName(name);
-        if (!tool) return name;
-        string display = tool.DisplayName;
-        if (!tool.IsUnlocked) display += Zh ? "（未获得）" : " (not obtained)";
-        return display;
-    }
-
-    public static string Saved(int i) => Zh ? $"已保存预设 {Roman(i)}" : $"Preset {Roman(i)} saved";
-    public static string Empty(int i) => Zh ? $"预设 {Roman(i)} 还是空的" : $"Preset {Roman(i)} is empty";
+    public static string Saved(int i) => Zh ? $"已保存预设{Roman(i)}" : $"Preset {Roman(i)} saved";
+    public static string Empty(int i) => Zh ? $"预设{Roman(i)}还是空的" : $"Preset {Roman(i)} is empty";
 
     public static string Applied(int i, int skipped) => skipped == 0
-        ? (Zh ? $"已切换到预设 {Roman(i)}" : $"Switched to preset {Roman(i)}")
-        : (Zh ? $"已切换到预设 {Roman(i)}（{skipped} 个工具无法装备，已跳过）" : $"Switched to preset {Roman(i)} ({skipped} tool(s) unavailable, skipped)");
+        ? (Zh ? $"已切换到预设{Roman(i)}" : $"Switched to preset {Roman(i)}")
+        : (Zh ? $"已切换到预设{Roman(i)}（{skipped} 个工具无法装备，已跳过）" : $"Switched to preset {Roman(i)} ({skipped} tool(s) unavailable, skipped)");
 
     public static string Blocked(string reason) => reason switch
     {
@@ -187,5 +170,7 @@ internal static class Text
         _ => Zh ? "在长椅休息时才能更换装备" : "Change equipment while resting at a bench",
     };
 
-    private static string Roman(int i) => i switch { 0 => "Ⅰ", 1 => "Ⅱ", 2 => "Ⅲ", _ => (i + 1).ToString() };
+    // The game font has no Roman numeral glyphs (they render as boxes), so use plain characters.
+    private static string Number(int i) => i switch { 0 => "一", 1 => "二", 2 => "三", _ => (i + 1).ToString() };
+    private static string Roman(int i) => Zh ? Number(i) : (i + 1).ToString();
 }
