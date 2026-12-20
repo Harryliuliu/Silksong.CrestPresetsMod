@@ -15,7 +15,7 @@ public class CrestPresetsPlugin : BaseUnityPlugin, ISaveDataMod<PresetSaveData>
 {
     public const string Id = "io.github.harryliuliu.crestpresets";
     public const string Name = "CrestPresets";
-    public const string Version = "0.3.1";
+    public const string Version = "0.3.2";
 
     internal static CrestPresetsPlugin Instance { get; private set; } = null!;
     internal static ManualLogSource Log { get; private set; } = null!;

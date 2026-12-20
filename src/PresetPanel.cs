@@ -589,10 +589,15 @@ internal sealed class PresetPanel : MonoBehaviour
             RefreshSlotDisplay(thumb.GetSlots()); // slot colours by type, like the game's own crests
             thumb.UpdateListDisplay(isInstant: true); // the game's own "not selected" look
             _thumbs[k] = thumb;
-            thumb.Show(value: false, isInstant: true);
-            thumb.Show(value: true, isInstant: false);
         }
         Layout(_index, _index, 1f, 1f, includeCrest: false);
+        foreach (var kv in _thumbs)
+        {
+            // Fade the visible neighbours in, like the game's neighbouring crests when crest mode opens.
+            if (Math.Abs(kv.Key - _index) > 1 || !kv.Value) continue;
+            kv.Value.Show(value: false, isInstant: true);
+            kv.Value.Show(value: true, isInstant: false);
+        }
     }
 
     private void EnsureThumbPool(InventoryToolCrest crest)
@@ -718,6 +723,14 @@ internal sealed class PresetPanel : MonoBehaviour
             float x = _crestBase.x + spacing * k + Mathf.Lerp(Adj(k - from), Adj(k - to), scrollBlend) - view;
             obj!.transform.localPosition = new Vector3(x, _crestBase.y, _crestBase.z);
             SetLook(obj, Mathf.Lerp(k == from ? 1f : 0f, k == to ? 1f : 0f, lookBlend));
+            if (obj != _crest)
+            {
+                // Only the presets right next to the selected one are shown; ones further away fade out while
+                // scrolling. Keeps the left edge free for the shared slots however many presets there are.
+                float distance = Mathf.Abs(k - Mathf.Lerp(from, to, scrollBlend));
+                var group = obj.GetComponent<NestedFadeGroupBase>();
+                if (group) group.FadeTo(Mathf.Clamp01(2f - distance), 0f, null, isRealtime: true);
+            }
         }
     }
 
