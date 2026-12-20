@@ -1,8 +1,15 @@
 # 游戏自带的引用 DLL（Team Cherry / Unity 版权文件，只用于编译，不入库）
-游戏引用/
+游戏引用
 游戏引用.tgz
 游戏引用.zip
 zij1ECPq
 # 旧的手动备份（已由 git 历史取代）
 *备份*/
 .DS_Store
+# 编译产物和下载的依赖
+bin/
+obj/
+lib/
+thunderstore/temp/
+thunderstore/dist/
+SilksongPath.props

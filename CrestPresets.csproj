@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+  Builds against the game's own assemblies copied from a local install (never committed).
+  SilksongRefs must contain Managed/ (the game's Data/Managed) and BepInEx-core/ (BepInEx/core).
+  Default: the git-ignored folder 游戏引用/ next to this file. Run tools/fetch-deps.sh once first.
+  -->
+  <Import Condition="Exists('SilksongPath.props')" Project="SilksongPath.props" />
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AssemblyName>CrestPresets</AssemblyName>
+    <RootNamespace>CrestPresets</RootNamespace>
+    <SilksongRefs Condition="'$(SilksongRefs)' == ''">$(MSBuildThisFileDirectory)游戏引用</SilksongRefs>
+    <NoWarn>$(NoWarn);MSB3270;MSB3277</NoWarn>
+    <PathMap Condition="'$(Configuration)' == 'Release'">$(MSBuildProjectDirectory)=/</PathMap>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(SilksongRefs)/BepInEx-core/BepInEx.dll" Private="false" />
+    <Reference Include="$(SilksongRefs)/BepInEx-core/0Harmony.dll" Private="false" />
+    <Reference Include="$(SilksongRefs)/Managed/Assembly-CSharp.dll" Private="false" />
+    <Reference Include="$(SilksongRefs)/Managed/Assembly-CSharp-firstpass.dll" Private="false" />
+    <Reference Include="$(SilksongRefs)/Managed/TeamCherry.SharedUtils.dll" Private="false" />
+    <Reference Include="$(SilksongRefs)/Managed/TeamCherry.Localization.dll" Private="false" />
+    <Reference Include="$(SilksongRefs)/Managed/TeamCherry.NestedFadeGroup.dll" Private="false" />
+    <Reference Include="$(SilksongRefs)/Managed/UnityEngine.dll" Private="false" />
+    <Reference Include="$(SilksongRefs)/Managed/UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="$(SilksongRefs)/Managed/UnityEngine.IMGUIModule.dll" Private="false" />
+    <Reference Include="$(SilksongRefs)/Managed/UnityEngine.InputLegacyModule.dll" Private="false" />
+    <Reference Include="$(SilksongRefs)/Managed/UnityEngine.TextRenderingModule.dll" Private="false" />
+    <Reference Include="$(SilksongRefs)/Managed/UnityEngine.AudioModule.dll" Private="false" />
+    <Reference Include="$(SilksongRefs)/Managed/Newtonsoft.Json.dll" Private="false" />
+    <Reference Include="lib/Silksong.DataManager.dll" Private="false" />
+    <Reference Include="$(SilksongRefs)/Managed/UnityEngine.AnimationModule.dll" Private="false" />
+    <Reference Include="$(SilksongRefs)/Managed/PlayMaker.dll" Private="false" />
+    <Reference Include="$(SilksongRefs)/Managed/UnityEngine.UI.dll" Private="false" />
+    <Reference Include="$(SilksongRefs)/Managed/UnityEngine.UIModule.dll" Private="false" />
+  </ItemGroup>
+</Project>
