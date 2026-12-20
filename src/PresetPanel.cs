@@ -86,15 +86,19 @@ internal sealed class PresetPanel : MonoBehaviour
     private Coroutine? _flashRoutine;
 
     // neighbouring presets, drawn like the game's neighbouring crests
+    // Copies are made once and then only shown/hidden: destroying them leaves the game's fade groups and panes
+    // holding references to dead objects (v0.3 bug: the whole tools pane stayed faint).
     private GameObject? _thumbRoot;
+    private readonly List<InventoryToolCrest> _thumbPool = new();
     private readonly Dictionary<int, InventoryToolCrest> _thumbs = new();
+    private Coroutine? _hideThumbsRoutine;
     private Vector3 _crestBase;
     private Coroutine? _slideRoutine;
     private int _slideFrom, _slideTo;
-    private readonly List<GameObject> _pendingDestroy = new();
 
     // shared (Vesticrest) slots, drawn as a copy of the game's own floating slots
     private GameObject? _sharedRoot;
+    private object? _sharedConfig;
     private readonly List<(InventoryToolCrestSlot Slot, string Id)> _sharedSlots = new();
 
     // prompt
@@ -273,7 +277,7 @@ internal sealed class PresetPanel : MonoBehaviour
     {
         // The inventory was closed or destroyed while the preset view was open.
         if (Active) ForceClose();
-        DestroyCopies();
+        HideCopies();
     }
 
     // --- enter / leave ----------------------------------------------------------------------
@@ -292,18 +296,17 @@ internal sealed class PresetPanel : MonoBehaviour
             if (other && other != _crest) other.Show(value: false, isInstant: false);
         }
 
-        DestroyCopies();
-        try { BuildThumbs(); }
+        try { ShowThumbs(); }
         catch (Exception e)
         {
-            CrestPresetsPlugin.Log.LogError($"Could not build preset thumbnails: {e}");
-            DestroyThumbs(0f);
+            CrestPresetsPlugin.Log.LogError($"Could not show preset thumbnails: {e}");
+            HideThumbs(0f);
         }
-        try { BuildShared(); }
+        try { ShowShared(); }
         catch (Exception e)
         {
-            CrestPresetsPlugin.Log.LogError($"Could not build shared slot icons: {e}");
-            DestroyShared();
+            CrestPresetsPlugin.Log.LogError($"Could not show shared slot icons: {e}");
+            HideShared();
         }
         LogLayoutOnce();
 
@@ -319,7 +322,7 @@ internal sealed class PresetPanel : MonoBehaviour
         _holdTime = 0f;
         FinishSlide();
         SetSlotFlash(0f);
-        DestroyShared();
+        HideShared();
         if (_crest)
         {
             _crest!.GetEquippedForSlots(); // back to the crest's real loadout
@@ -329,20 +332,20 @@ internal sealed class PresetPanel : MonoBehaviour
                 {
                     if (other && other != _crest) other.Show(value: true, isInstant: false);
                 }
-                DestroyThumbs(FadeOutThumbs());
+                HideThumbs(FadeOutThumbs());
                 // Restores the crest name, description, arrows and position exactly as the game sets them.
                 MSetCurrentCrest.Invoke(_list, new object[] { _crest, false, false });
                 PlayAudio(FExitAudio);
             }
             else
             {
-                DestroyThumbs(0f);
+                HideThumbs(0f);
                 _crest!.transform.localPosition = _crestBase;
             }
         }
         else
         {
-            DestroyThumbs(0f);
+            HideThumbs(0f);
         }
         RefreshPrompt();
     }
@@ -351,7 +354,7 @@ internal sealed class PresetPanel : MonoBehaviour
     {
         try { Exit(silent: true); }
         catch { Active = false; }
-        try { DestroyCopies(); }
+        try { HideCopies(); }
         catch { /* best effort */ }
     }
 
@@ -398,8 +401,8 @@ internal sealed class PresetPanel : MonoBehaviour
         crest.DoEquip(() =>
         {
             // The neighbouring presets leave the same way the game's neighbouring crests do.
-            DestroyShared();
-            DestroyThumbs(FadeOutThumbs());
+            HideShared();
+            HideThumbs(FadeOutThumbs());
             MApplyCurrentCrest.Invoke(_list, null);
             RefreshSharedSlots();
         });
@@ -446,6 +449,16 @@ internal sealed class PresetPanel : MonoBehaviour
             {
                 MSlotPlayAnim.Invoke(slots[i], new[] { equipAnim });
             }
+        }
+    }
+
+    /// <summary>The game colours each slot by its type in UpdateSlotDisplay; copies need one call to get it.</summary>
+    private static void RefreshSlotDisplay(IEnumerable<InventoryToolCrestSlot> slots)
+    {
+        if (MSlotUpdateDisplay == null) return;
+        foreach (var slot in slots)
+        {
+            if (slot) MSlotUpdateDisplay.Invoke(slot, new object[] { true });
         }
     }
 
@@ -544,31 +557,28 @@ internal sealed class PresetPanel : MonoBehaviour
         return new Vector3(offset.x + Get<float>(FCrestSpacing) * i, offset.y, pos.z);
     }
 
-    private void BuildThumbs()
+    private void ShowThumbs()
     {
         var crest = _crest!;
-        var holder = new GameObject("CrestPresets Thumbs");
-        holder.SetActive(false); // copies made under an inactive parent don't run any of their scripts yet
-        holder.layer = crest.gameObject.layer;
-        holder.transform.SetParent(crest.transform.parent, worldPositionStays: false);
-        holder.transform.localPosition = Vector3.zero;
-        holder.transform.localRotation = Quaternion.identity;
-        holder.transform.localScale = Vector3.one;
-        _thumbRoot = holder;
-
-        var made = new List<(int Index, InventoryToolCrest Thumb)>();
-        for (int k = 0; k < Count; k++)
-        {
-            if (k == _index) continue;
-            made.Add((k, CopyCrest(crest, holder.transform)));
-        }
-        holder.SetActive(true);
+        StopHidingThumbs();
+        EnsureThumbPool(crest);
+        _thumbRoot!.SetActive(true);
+        _thumbs.Clear();
 
         var defaultScale = (Vector2)FDefaultScale.GetValue(crest);
-        foreach (var (k, thumb) in made)
+        foreach (var unused in _thumbPool)
         {
-            thumb.Setup(crest.CrestData);
-            foreach (var slot in thumb.GetSlots())
+            if (unused) unused.gameObject.SetActive(false);
+        }
+        int next = 0;
+        for (int k = 0; k < Count; k++)
+        {
+            if (k == _index || next >= _thumbPool.Count) continue;
+            var thumb = _thumbPool[next++];
+            if (!thumb) continue;
+            thumb.gameObject.SetActive(true);
+            thumb.Setup(crest.CrestData); // the game re-uses crest objects the same way (slots are pooled by type)
+            foreach (var slot in thumb.GetComponentsInChildren<InventoryToolCrestSlot>(true))
             {
                 FSlotSavedEvent?.SetValue(slot, null); // never let a copy write to the save
                 slot.SetIsVisible(false);
@@ -576,12 +586,37 @@ internal sealed class PresetPanel : MonoBehaviour
             FCrestIsNew?.SetValue(thumb, false);
             thumb.transform.localScale = new Vector3(defaultScale.x, defaultScale.y, 1f);
             FillSlots(thumb, Set.Presets[k], animate: false);
+            RefreshSlotDisplay(thumb.GetSlots()); // slot colours by type, like the game's own crests
             thumb.UpdateListDisplay(isInstant: true); // the game's own "not selected" look
             _thumbs[k] = thumb;
             thumb.Show(value: false, isInstant: true);
             thumb.Show(value: true, isInstant: false);
         }
         Layout(_index, _index, 1f, 1f, includeCrest: false);
+    }
+
+    private void EnsureThumbPool(InventoryToolCrest crest)
+    {
+        _thumbPool.RemoveAll(t => !t);
+        if (_thumbRoot && _thumbPool.Count >= Count - 1) return;
+
+        if (!_thumbRoot)
+        {
+            var holder = new GameObject("CrestPresets Thumbs");
+            holder.SetActive(false);
+            holder.layer = crest.gameObject.layer;
+            holder.transform.SetParent(crest.transform.parent, worldPositionStays: false);
+            holder.transform.localPosition = Vector3.zero;
+            holder.transform.localRotation = Quaternion.identity;
+            holder.transform.localScale = Vector3.one;
+            _thumbRoot = holder;
+        }
+
+        // Copies made under an inactive parent don't run any of their scripts until we have cleaned them up.
+        bool wasActive = _thumbRoot!.activeSelf;
+        _thumbRoot.SetActive(false);
+        while (_thumbPool.Count < Count - 1) _thumbPool.Add(CopyCrest(crest, _thumbRoot.transform));
+        _thumbRoot.SetActive(wasActive);
     }
 
     private static InventoryToolCrest CopyCrest(InventoryToolCrest crest, Transform parent)
@@ -724,90 +759,81 @@ internal sealed class PresetPanel : MonoBehaviour
         return time;
     }
 
-    private void DestroyThumbs(float delay)
+    private void HideThumbs(float delay)
     {
-        var root = _thumbRoot;
-        _thumbRoot = null;
         _thumbs.Clear();
-        if (!root) return;
-        if (delay > 0f && isActiveAndEnabled) StartCoroutine(DestroyLater(root!, delay));
-        else DestroyCopy(root);
+        StopHidingThumbs();
+        if (!_thumbRoot) return;
+        if (delay > 0f && isActiveAndEnabled) _hideThumbsRoutine = StartCoroutine(HideThumbsLater(delay));
+        else DeactivateThumbs();
     }
 
-    private IEnumerator DestroyLater(GameObject root, float delay)
+    private void DeactivateThumbs()
     {
-        _pendingDestroy.Add(root);
+        // Deactivate each copy itself (not just the holder), the same way the game parks unused crests, so the
+        // game's fade groups skip them.
+        foreach (var thumb in _thumbPool)
+        {
+            if (thumb) thumb.gameObject.SetActive(false);
+        }
+        if (_thumbRoot) _thumbRoot!.SetActive(false);
+    }
+
+    private IEnumerator HideThumbsLater(float delay)
+    {
         yield return new WaitForSecondsRealtime(delay);
-        _pendingDestroy.Remove(root);
-        DestroyCopy(root);
+        _hideThumbsRoutine = null;
+        if (!Active) DeactivateThumbs();
+    }
+
+    private void StopHidingThumbs()
+    {
+        if (_hideThumbsRoutine == null) return;
+        StopCoroutine(_hideThumbsRoutine);
+        _hideThumbsRoutine = null;
     }
 
     // --- shared slots -----------------------------------------------------------------------
-    // A copy of the game's own floating Vesticrest slots (slots + brackets), placed next to the crest exactly where
-    // they sit on the normal tools screen.
+    // A copy of the game's own floating Vesticrest slots (slots + brackets), at the same place on screen as on the
+    // normal tools screen.
 
-    private void BuildShared()
+    private void ShowShared()
     {
+        _sharedSlots.Clear();
         if (!CrestPresetsPlugin.Instance.IncludeShared) return;
         var extra = FExtraSlots.GetValue(Manager) as InventoryFloatingToolSlots;
         if (!extra || !extra!.gameObject.activeSelf) return;
         var config = FFloatingConfig.GetValue(extra);
         if (config == null || Traverse.Create(config).Field("Slots").GetValue() is not Array slots) return;
 
-        var ids = new List<(InventoryToolCrestSlot Slot, string Id)>();
+        if (_sharedRoot && ReferenceEquals(config, _sharedConfig))
+        {
+            _sharedRoot!.SetActive(true);
+            if (_sharedRoot.transform.childCount > 0) _sharedRoot.transform.GetChild(0).gameObject.SetActive(true);
+        }
+        else
+        {
+            // First time, or the game switched to another shared-slot layout (e.g. a second slot unlocked):
+            // retire the old copy (hidden, never destroyed) and make a new one.
+            HideShared();
+            _sharedRoot = null;
+            BuildShared(extra, config, slots);
+            _sharedConfig = config;
+        }
+        if (!_sharedRoot || _sharedRoot!.transform.childCount == 0) return;
+
+        // Same place on screen as the game's own shared slots on the tools screen.
+        var copy = _sharedRoot.transform.GetChild(0);
+        copy.position = extra.transform.position;
+
         foreach (var entry in slots)
         {
             var tr = Traverse.Create(entry);
-            var slot = tr.Field("SlotObject").GetValue<InventoryToolCrestSlot>();
+            var original = tr.Field("SlotObject").GetValue<InventoryToolCrestSlot>();
             var id = tr.Field("Id").GetValue<string>();
-            if (slot && !string.IsNullOrEmpty(id)) ids.Add((slot, id));
-        }
-        if (ids.Count == 0) return;
-
-        var holder = new GameObject("CrestPresets Shared");
-        holder.SetActive(false);
-        holder.layer = extra.gameObject.layer;
-        holder.transform.SetParent(_list.transform, worldPositionStays: false);
-        holder.transform.localPosition = Vector3.zero;
-        holder.transform.localRotation = Quaternion.identity;
-        holder.transform.localScale = Vector3.one;
-        _sharedRoot = holder;
-
-        var copy = Instantiate(extra.gameObject, holder.transform, true); // keep its world position
-        copy.name = "CrestPresets Shared Slots";
-        foreach (var script in copy.GetComponents<InventoryFloatingToolSlots>()) DestroyImmediate(script);
-
-        // Fade groups that point at a group outside the copy (e.g. the hidden tools group) would keep it invisible.
-        foreach (var group in copy.GetComponentsInChildren<NestedFadeGroupBase>(true))
-        {
-            var over = group.ParentOverride;
-            if (over != null && over.IsEnabled && over.Value && !over.Value.transform.IsChildOf(copy.transform))
-            {
-                group.ParentOverride = new OverrideNestedFadeGroup();
-            }
-        }
-
-        // On the tools screen the crest list sits at its home position; in crest mode it is moved. Move the copy
-        // by the same amount so it stays where it is relative to the crest.
-        if (!extra.transform.IsChildOf(_list.transform))
-        {
-            var lt = _list.transform;
-            var home = new Vector3(_list.HomePosition.x, _list.HomePosition.y, lt.localPosition.z);
-            var homeWorld = lt.parent ? lt.parent.TransformPoint(home) : home;
-            copy.transform.position = extra.transform.position + (lt.position - homeWorld);
-        }
-
-        var pairs = new List<(InventoryToolCrestSlot Original, InventoryToolCrestSlot? Copy, string Id)>();
-        foreach (var (slot, id) in ids)
-        {
-            var twin = FindCopy(extra.transform, copy.transform, slot.transform);
-            pairs.Add((slot, twin ? twin!.GetComponent<InventoryToolCrestSlot>() : null, id));
-        }
-
-        holder.SetActive(true);
-
-        foreach (var (original, twin, id) in pairs)
-        {
+            if (!original || string.IsNullOrEmpty(id)) continue;
+            var twinT = FindCopy(extra.transform, copy, original.transform);
+            var twin = twinT ? twinT!.GetComponent<InventoryToolCrestSlot>() : null;
             if (!twin) continue;
             twin!.SetIsVisible(false);
             twin.SlotInfo = original.SlotInfo;
@@ -816,45 +842,51 @@ internal sealed class PresetPanel : MonoBehaviour
             twin.ItemFlashAmount = 0f;
             _sharedSlots.Add((twin, id));
         }
+        RefreshSlotDisplay(_sharedSlots.Select(p => p.Slot));
     }
 
-    private void DestroyShared()
+    private void BuildShared(InventoryFloatingToolSlots extra, object config, Array slots)
     {
-        var root = _sharedRoot;
-        _sharedRoot = null;
-        _sharedSlots.Clear();
-        DestroyCopy(root);
-    }
+        var holder = new GameObject("CrestPresets Shared");
+        holder.SetActive(false);
+        holder.layer = extra.gameObject.layer;
+        holder.transform.SetParent(_list.transform, worldPositionStays: false);
+        holder.transform.localPosition = Vector3.zero;
+        holder.transform.localRotation = Quaternion.identity;
+        holder.transform.localScale = Vector3.one;
 
-    private void DestroyCopies()
-    {
-        DestroyShared();
-        DestroyThumbs(0f);
-        foreach (var root in _pendingDestroy) DestroyCopy(root);
-        _pendingDestroy.Clear();
-    }
+        var copy = Instantiate(extra.gameObject, holder.transform, true); // keep its world position
+        copy.name = "CrestPresets Shared Slots";
+        foreach (var script in copy.GetComponents<InventoryFloatingToolSlots>()) DestroyImmediate(script);
 
-    private void DestroyCopy(GameObject? root)
-    {
-        if (!root) return;
-        // Copied slots subscribed themselves to the tool manager; unsubscribe them before they go away.
-        var manager = Manager;
-        if (manager && MSlotUpdateDisplay != null)
+        holder.SetActive(true);
+        _sharedRoot = holder;
+
+        // Fade groups that point at a group outside the copy (e.g. the hidden tools group) would keep it invisible.
+        // Only touch groups that are awake: re-parenting a sleeping one registers it without ever unregistering.
+        foreach (var group in copy.GetComponentsInChildren<NestedFadeGroupBase>(true))
         {
-            foreach (var slot in root!.GetComponentsInChildren<InventoryToolCrestSlot>(true))
+            if (!group.isActiveAndEnabled) continue;
+            var over = group.ParentOverride;
+            if (over != null && over.IsEnabled && over.Value && !over.Value.transform.IsChildOf(copy.transform))
             {
-                try
-                {
-                    var handler = (Action<bool>)Delegate.CreateDelegate(typeof(Action<bool>), slot, MSlotUpdateDisplay);
-                    manager.OnToolRefresh -= handler;
-                }
-                catch (Exception e)
-                {
-                    CrestPresetsPlugin.Log.LogWarning($"Could not unsubscribe copied slot: {e.Message}");
-                }
+                group.ParentOverride = new OverrideNestedFadeGroup();
             }
         }
-        Destroy(root);
+    }
+
+    private void HideShared()
+    {
+        _sharedSlots.Clear();
+        if (!_sharedRoot) return;
+        if (_sharedRoot!.transform.childCount > 0) _sharedRoot.transform.GetChild(0).gameObject.SetActive(false);
+        _sharedRoot.SetActive(false);
+    }
+
+    private void HideCopies()
+    {
+        HideShared();
+        HideThumbs(0f);
     }
 
     // --- prompt: a clone of the game's own "select crest" prompt, one row above it, re-bound to the Extra action
