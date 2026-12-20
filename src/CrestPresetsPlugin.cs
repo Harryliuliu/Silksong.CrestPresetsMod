@@ -15,11 +15,13 @@ public class CrestPresetsPlugin : BaseUnityPlugin, ISaveDataMod<PresetSaveData>
 {
     public const string Id = "io.github.harryliuliu.crestpresets";
     public const string Name = "CrestPresets";
-    public const string Version = "0.3.2";
+    public const string Version = "0.3.3";
 
     internal static CrestPresetsPlugin Instance { get; private set; } = null!;
     internal static ManualLogSource Log { get; private set; } = null!;
     internal bool IncludeShared => _includeShared.Value;
+    internal Platform.MenuActions PresetAction =>
+        _presetButton.Value == PresetButton.Super ? Platform.MenuActions.Super : Platform.MenuActions.Extra;
 
     private PresetSaveData _saveData = new();
 
@@ -33,6 +35,7 @@ public class CrestPresetsPlugin : BaseUnityPlugin, ISaveDataMod<PresetSaveData>
     private readonly ConfigEntry<KeyboardShortcut>[] _loadKeys = new ConfigEntry<KeyboardShortcut>[CrestPresetSet.SlotCount];
     private readonly ConfigEntry<KeyboardShortcut>[] _saveKeys = new ConfigEntry<KeyboardShortcut>[CrestPresetSet.SlotCount];
     private ConfigEntry<bool> _includeShared = null!;
+    private ConfigEntry<PresetButton> _presetButton = null!;
 
     private string _toast = string.Empty;
     private float _toastUntil;
@@ -42,16 +45,25 @@ public class CrestPresetsPlugin : BaseUnityPlugin, ISaveDataMod<PresetSaveData>
     {
         Instance = this;
         Log = Logger;
+        _presetButton = Config.Bind("Controls", "Preset button", PresetButton.Extra,
+            "Button that opens a crest's presets on the crest screen (hold it to save). Uses the game's own menu " +
+            "buttons, so rebinding and controller icons work automatically. Extra = keyboard dash key / controller " +
+            "left face button (X, Square). Super = the change-crest key / controller top face button (Y, Triangle).\n" +
+            "换纹章界面里打开预设的按键（按住为保存）。用的是游戏自己的菜单键，改键和手柄图标会自动跟着变。" +
+            "Extra = 键盘冲刺键 / 手柄左侧面键（X、□）；Super = 更换纹章键 / 手柄上方面键（Y、△）。");
+        _includeShared = Config.Bind("Rules", "Presets include shared slots", true,
+            "If true, a preset also restores the two shared (Vesticrest) slots. " +
+            "If false, shared slots are never changed and a preset tool that is already in a shared slot is left out.\n" +
+            "开启时，预设也会还原两个共享槽；关闭时不改动共享槽，已经在共享槽里的工具会被跳过。");
         for (int i = 0; i < CrestPresetSet.SlotCount; i++)
         {
             _loadKeys[i] = Config.Bind("Optional hotkeys", $"Load preset {i + 1}", KeyboardShortcut.Empty,
-                $"Optional: equip preset {i + 1} of the current crest without opening the inventory (at a bench). Example: F5");
+                $"Optional: equip preset {i + 1} of the current crest without opening the inventory (at a bench). Example: F5\n" +
+                $"可选：不打开物品栏，直接装备当前纹章的预设{i + 1}（需在长椅上）。默认不绑键。");
             _saveKeys[i] = Config.Bind("Optional hotkeys", $"Save preset {i + 1}", KeyboardShortcut.Empty,
-                $"Optional: save the current loadout into preset {i + 1} of the current crest. Example: F5 + LeftShift");
+                $"Optional: save the current loadout into preset {i + 1} of the current crest. Example: F5 + LeftShift\n" +
+                $"可选：把当前配装存进当前纹章的预设{i + 1}。默认不绑键。");
         }
-        _includeShared = Config.Bind("Rules", "Presets include shared slots", true,
-            "If true, a preset also restores the two shared (Vesticrest) slots. " +
-            "If false, shared slots are never changed and a preset tool that is already in a shared slot is left out.");
         new Harmony(Id).PatchAll(typeof(Patches));
         Logger.LogInfo($"{Name} {Version} loaded");
     }
@@ -126,6 +138,12 @@ public class CrestPresetsPlugin : BaseUnityPlugin, ISaveDataMod<PresetSaveData>
         GUI.Label(rect, _toast, _toastStyle);
         GUI.color = old;
     }
+}
+
+public enum PresetButton
+{
+    Extra,
+    Super,
 }
 
 internal static class Text

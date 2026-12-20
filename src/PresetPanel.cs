@@ -106,6 +106,7 @@ internal sealed class PresetPanel : MonoBehaviour
     private NestedFadeGroupBase? _promptSource;
     private List<TMP_Text> _promptTexts = new();
     private SpriteRenderer? _srcIcon, _myIcon;
+    private readonly List<MenuButtonIcon> _myButtons = new();
     private TMP_Text? _srcText;
 
     public bool Active { get; private set; }
@@ -125,6 +126,7 @@ internal sealed class PresetPanel : MonoBehaviour
     private CrestPresetSet Set => CrestPresetsPlugin.Instance.SaveData.GetOrCreate(_crestId);
     private T Get<T>(FieldInfo f) => (T)f.GetValue(_list);
     private static int Count => CrestPresetSet.SlotCount;
+    private static Platform.MenuActions PresetAction => CrestPresetsPlugin.Instance.PresetAction;
 
     // --- called from the Update prefix: returns true when the game's own Update must be skipped
     public bool Tick()
@@ -170,7 +172,7 @@ internal sealed class PresetPanel : MonoBehaviour
 
         if (!Active)
         {
-            if (pressed == Platform.MenuActions.Extra && _list.CurrentCrest && !_list.CurrentCrest.IsHidden &&
+            if (pressed == PresetAction && _list.CurrentCrest && !_list.CurrentCrest.IsHidden &&
                 !ToolItemManager.IsCursed)
             {
                 Enter();
@@ -183,9 +185,9 @@ internal sealed class PresetPanel : MonoBehaviour
         // Hold the "extra" button to save the current loadout into the selected preset.
         if (_waitRelease)
         {
-            if (held != Platform.MenuActions.Extra) _waitRelease = false;
+            if (held != PresetAction) _waitRelease = false;
         }
-        else if (held == Platform.MenuActions.Extra)
+        else if (held == PresetAction)
         {
             _holdTime += Time.unscaledDeltaTime;
             SetSlotFlash(Mathf.Clamp01(_holdTime / HoldToSaveSeconds) * 0.7f);
@@ -255,6 +257,13 @@ internal sealed class PresetPanel : MonoBehaviour
         _prompt!.SetActive(show);
         if (show)
         {
+            foreach (var icon in _myButtons)
+            {
+                // Follow the "Preset button" setting if it was changed while the game runs.
+                if (!icon || icon.menuAction == PresetAction) continue;
+                icon.menuAction = PresetAction;
+                icon.RefreshButtonIcon();
+            }
             SetPromptText(Active ? Text.HoldToSave : Text.Presets);
             LayoutPrompt();
         }
@@ -928,8 +937,9 @@ internal sealed class PresetPanel : MonoBehaviour
         int icons = 0;
         foreach (var icon in _prompt.GetComponentsInChildren<MenuButtonIcon>(true))
         {
-            icon.menuAction = Platform.MenuActions.Extra;
+            icon.menuAction = PresetAction;
             icon.RefreshButtonIcon();
+            _myButtons.Add(icon);
             if (icon.label) iconLabels.Add(icon.label);
             if (!_myIcon) _myIcon = icon.GetComponent<SpriteRenderer>();
             icons++;

@@ -1,20 +1,22 @@
-﻿[config]
+[config]
 schemaVersion = "0.0.1"
 
 [package]
 # The name of the team you are publishing as
 namespace = "Harryliuliu"
 # max 250 characters
-description = "Example mod description"
+description = "Three tool-loadout presets per crest, browsed and equipped from the game's own crest screen. 每个纹章 3 套配装预设，在原版换纹章界面里切换。"
 
 # Replace this with a correct repo URL if the default is not accurate
-websiteUrl = "https://github.com/Harryliuliu/CrestPresets"
+websiteUrl = "https://github.com/Harryliuliu/Silksong.CrestPresetsMod"
 containsNsfwContent = false
 
 
 # dependencies are specified in the format AuthorName-PackageName = "version". You should always have at least BepInExPack_Silksong.
 [package.dependencies]
-silksong_modding-BepInExPack_Silksong = "1.0.3"
+BepInEx-BepInExPack_Silksong = "5.4.2304"
+silksong_modding-DataManager = "1.2.2"
+silksong_modding-I18N = "1.1.1"
 
 
 # in most cases you should not change this build block, or the first build.copy block; the dist and tmp directories are used
