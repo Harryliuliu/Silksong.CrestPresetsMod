@@ -31,6 +31,7 @@ internal sealed class PresetPanel : MonoBehaviour
     private const float LiftHeight = 0.12f;
     private const float LiftTime = 0.12f;
     private const float CarryNeighbourAlpha = 0.3f;
+    private const float GlowAlpha = 0.35f; // soft light behind it
 
     // --- reflection into the game's private members ---------------------------------------
     private static readonly Type ListType = typeof(InventoryToolCrestList);
@@ -63,6 +64,7 @@ internal sealed class PresetPanel : MonoBehaviour
     private static readonly FieldInfo FSpawnedDisplay = AccessTools.Field(CrestType, "spawnedDisplayObjects");
     private static readonly FieldInfo FCrestSprite = AccessTools.Field(CrestType, "crestSprite");
     private static readonly FieldInfo FCrestSilhouette = AccessTools.Field(CrestType, "crestSilhouette");
+    private static readonly FieldInfo FCrestGlow = AccessTools.Field(CrestType, "crestGlowSprite");
     private static readonly FieldInfo FDeselectedScale = AccessTools.Field(CrestType, "deselectedScale");
     private static readonly FieldInfo FDefaultScale = AccessTools.Field(CrestType, "defaultScale");
     private static readonly FieldInfo FCrestLerpTime = AccessTools.Field(CrestType, "lerpTime");
@@ -106,6 +108,7 @@ internal sealed class PresetPanel : MonoBehaviour
     private float _lift; // 0 = in the row, 1 = floating above it
     private int _carryFrom, _carryActive;
     private List<LoadoutSnapshot?> _carryOrder = new(); // order before it was picked up, for cancel
+    private SpriteRenderer? _glow;
 
     // neighbouring presets, drawn like the game's neighbouring crests
     // Copies are made once and then only shown/hidden: destroying them leaves the game's fade groups and panes
@@ -341,6 +344,7 @@ internal sealed class PresetPanel : MonoBehaviour
         try
         {
             AnimateLift();
+            UpdateGlow();
             LayoutPrompts();
         }
         catch (Exception e)
@@ -592,6 +596,7 @@ internal sealed class PresetPanel : MonoBehaviour
         if (_lift == 0f) return;
         _lift = 0f;
         ApplyLift();
+        UpdateGlow();
     }
 
     private void ApplyLift()
@@ -599,6 +604,59 @@ internal sealed class PresetPanel : MonoBehaviour
         if (!_crest) return;
         _crest!.transform.localPosition = _crestBase + Vector3.up * (LiftHeight * Mathf.SmoothStep(0f, 1f, _lift));
         if (_slideRoutine == null) LayoutCarried(_index, _index, 1f); // while sliding, the slide does it
+    }
+
+    /// <summary>
+    /// The picture the game flashes when a crest is equipped, shown faintly behind the carried preset. It has its own
+    /// renderer because the game's one belongs to the equip animation.
+    /// </summary>
+    private void UpdateGlow()
+    {
+        var picture = _crest && _crest!.CrestData ? _crest.CrestData.CrestGlow : null;
+        if (_lift <= 0f || !picture || FCrestSprite.GetValue(_crest) is not NestedFadeGroupSpriteRenderer crestSprite || !crestSprite)
+        {
+            if (_glow && _glow!.gameObject.activeSelf) _glow.gameObject.SetActive(false);
+            return;
+        }
+        var parent = _crest!.transform.parent;
+        if (!_glow)
+        {
+            var holder = new GameObject("CrestPresets Glow") { layer = _crest.gameObject.layer };
+            holder.transform.SetParent(parent, worldPositionStays: false);
+            _glow = holder.AddComponent<SpriteRenderer>();
+        }
+        if (_glow!.sprite != picture || !_glow.gameObject.activeSelf)
+        {
+            _glow.sprite = picture;
+            var gameGlow = FCrestGlow?.GetValue(_crest) as SpriteRenderer;
+            if (gameGlow) _glow.sharedMaterial = gameGlow!.sharedMaterial;
+            var front = crestSprite.GetComponent<SpriteRenderer>();
+            _glow.sortingLayerID = front.sortingLayerID;
+            _glow.sortingOrder = front.sortingOrder;
+            _glow.gameObject.SetActive(true);
+        }
+
+        var crest = crestSprite.transform;
+        var (crestScale, parentScale) = (crest.lossyScale, parent.lossyScale);
+        float fit = GlowFit(picture!, crestSprite.Sprite);
+        _glow.transform.SetPositionAndRotation(crest.position + Vector3.forward * 0.01f, crest.rotation); // just behind the crest
+        _glow.transform.localScale = new Vector3(
+            parentScale.x != 0f ? crestScale.x / parentScale.x * fit : fit,
+            parentScale.y != 0f ? crestScale.y / parentScale.y * fit : fit, 1f);
+
+        // The crest's alpha includes every fade of the pane around it, so the light leaves together with the inventory.
+        _glow.color = new Color(1f, 1f, 1f, GlowAlpha * Mathf.SmoothStep(0f, 1f, _lift) * crestSprite.Color.a);
+    }
+
+    /// <summary>1 if the glow is drawn to the same scale as its crest, otherwise what makes it a little larger than it.</summary>
+    private static float GlowFit(Sprite glow, Sprite? crest)
+    {
+        if (!crest) return 1f;
+        float glowSize = Mathf.Max(glow.bounds.size.x, glow.bounds.size.y);
+        float crestSize = Mathf.Max(crest!.bounds.size.x, crest.bounds.size.y);
+        if (glowSize <= 0f || crestSize <= 0f) return 1f;
+        float ratio = glowSize / crestSize;
+        return ratio is >= 0.95f and <= 2.2f ? 1f : 1.2f / ratio;
     }
 
     // --- display ----------------------------------------------------------------------------
@@ -1388,6 +1446,21 @@ internal sealed class PresetPanel : MonoBehaviour
             var extra = FExtraSlots.GetValue(Manager) as InventoryFloatingToolSlots;
             Line("shared slots (game)", extra ? extra!.transform : null);
             Line("shared slots (copy)", _sharedRoot && _sharedRoot!.transform.childCount > 0 ? _sharedRoot.transform.GetChild(0) : null);
+            void Picture(string label, Sprite? sprite) => sb.AppendLine(sprite
+                ? $"  {label}: {sprite!.rect.size} px, {sprite.pixelsPerUnit} per unit, pivot {sprite.pivot}, bounds {sprite.bounds}"
+                : $"  {label}: <none>");
+            void Renderer(string label, SpriteRenderer? r)
+            {
+                Line(label, r ? r!.transform : null);
+                if (r) sb.AppendLine($"    colour {r!.color} layer {r.sortingLayerName} order {r.sortingOrder} material {r.sharedMaterial?.name} shader {r.sharedMaterial?.shader?.name}");
+            }
+            if (_crest && _crest!.CrestData)
+            {
+                Picture("crest picture", _crest.CrestData.CrestSprite);
+                Picture("glow picture", _crest.CrestData.CrestGlow);
+                Renderer("crest renderer", (FCrestSprite.GetValue(_crest) as Component)?.GetComponent<SpriteRenderer>());
+                Renderer("glow renderer (game)", FCrestGlow?.GetValue(_crest) as SpriteRenderer);
+            }
             var desc = Get<TextMeshPro>(FDescription);
             Line("description", desc ? desc.transform : null);
             Line("select prompt", _promptSource ? _promptSource!.transform : null);

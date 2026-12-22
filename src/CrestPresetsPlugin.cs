@@ -17,7 +17,7 @@ public class CrestPresetsPlugin : BaseUnityPlugin, ISaveDataMod<PresetSaveData>
 {
     public const string Id = "io.github.harryliuliu.crestpresets";
     public const string Name = "CrestPresets";
-    public const string Version = "0.5.1";
+    public const string Version = "0.5.2";
 
     private const int HotkeyCount = 3;
 
