@@ -1,4 +1,6 @@
+using System;
 using System.Diagnostics.CodeAnalysis;
+using System.IO;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
@@ -15,7 +17,7 @@ public class CrestPresetsPlugin : BaseUnityPlugin, ISaveDataMod<PresetSaveData>
 {
     public const string Id = "io.github.harryliuliu.crestpresets";
     public const string Name = "CrestPresets";
-    public const string Version = "0.4.0";
+    public const string Version = "0.4.1";
 
     private const int HotkeyCount = 3;
 
@@ -96,7 +98,32 @@ public class CrestPresetsPlugin : BaseUnityPlugin, ISaveDataMod<PresetSaveData>
         var snap = PresetService.Capture(crestId!);
         set.Save(index, snap);
         Logger.LogInfo($"Saved preset {index + 1} for {crestId}: [{string.Join(", ", snap.CrestTools)}]");
+        WritePresetsNow();
         Toast(Text.Saved(index));
+    }
+
+    /// <summary>
+    /// Writes the presets to disk right away. DataManager only writes them when the game itself saves, and the game
+    /// saves when you sit down on the bench, before you change presets: quitting the application straight
+    /// afterwards would lose them. Same file and format as DataManager.
+    /// </summary>
+    internal void WritePresetsNow()
+    {
+        try
+        {
+            var gm = GameManager.instance;
+            if (gm == null || gm.profileID == 0) return;
+            using var buffer = new MemoryStream();
+            ((IRawSaveDataMod)this).WriteSaveData(buffer);
+            string dir = DataPaths.SaveDataDir(gm.profileID);
+            Directory.CreateDirectory(dir);
+            File.WriteAllBytes(Path.Combine(dir, Id + ".json.dat"), buffer.ToArray());
+        }
+        catch (Exception e)
+        {
+            // Not fatal: they are still written the next time the game saves.
+            Logger.LogWarning($"Could not write presets now, they will be saved with the game: {e.Message}");
+        }
     }
 
     private void LoadPreset(int index)
@@ -170,7 +197,7 @@ internal static class Text
     public static string HoldToDelete => Zh ? "删除预设" : "Delete Preset";
 
     /// <param name="hasGlyph">Whether the font that will show the label has a character.</param>
-    public static string PresetLabel(int i, System.Func<char, bool> hasGlyph)
+    public static string PresetLabel(int i, Func<char, bool> hasGlyph)
     {
         if (!Zh) return "Preset " + (i + 1);
         string number = Number(i);

@@ -439,6 +439,7 @@ internal sealed class PresetPanel : MonoBehaviour
         var snap = PresetService.Capture(_crestId);
         Set.Save(_index, snap);
         CrestPresetsPlugin.Log.LogInfo($"Saved preset {_index + 1} on {_crestId}: [{string.Join(", ", snap.CrestTools)}]");
+        CrestPresetsPlugin.Instance.WritePresetsNow();
         ShowSelectedPreset(animate: true);
         RefreshThumbs(); // saving on the last page adds a new empty one after it
         PlayAudio(FExitAudio);
@@ -451,6 +452,7 @@ internal sealed class PresetPanel : MonoBehaviour
         bool othersMoved = _index < set.Presets.Count - 1;
         set.Remove(_index);
         CrestPresetsPlugin.Log.LogInfo($"Deleted preset {_index + 1} on {_crestId}, {set.Presets.Count} left");
+        CrestPresetsPlugin.Instance.WritePresetsNow();
         _index = Mathf.Min(_index, set.PageCount - 1);
         ShowSelectedPreset(animate: false, Text.Deleted(othersMoved));
         RefreshThumbs();
