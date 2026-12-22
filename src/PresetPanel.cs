@@ -25,10 +25,12 @@ internal sealed class PresetPanel : MonoBehaviour
     private const float PromptRowFactor = 1.35f; // row spacing of stacked prompts, relative to the button icon height
     private const float SlotScaleOther = 0.7f;   // InventoryToolCrest._slotScaleOther
 
-    // A preset that has been picked up floats a little above the row (local units; the crests are 4.5 apart).
-    private const float LiftHeight = 0.35f;
-    private const float LiftScale = 1.08f;
+    // A preset that has been picked up floats slightly (local units; the crests are 4.5 apart) and its neighbours
+    // darken, like slots that don't matter while the game has a tool picked up (InventoryToolCrestSlot: 0.3).
+    // It keeps its size: any larger and it runs into the arrows and the title.
+    private const float LiftHeight = 0.12f;
     private const float LiftTime = 0.12f;
+    private const float CarryNeighbourAlpha = 0.3f;
 
     // --- reflection into the game's private members ---------------------------------------
     private static readonly Type ListType = typeof(InventoryToolCrestList);
@@ -595,10 +597,8 @@ internal sealed class PresetPanel : MonoBehaviour
     private void ApplyLift()
     {
         if (!_crest) return;
-        float t = Mathf.SmoothStep(0f, 1f, _lift);
-        var scale = DefaultScale(_crest!) * Mathf.Lerp(1f, LiftScale, t);
-        _crest!.transform.localPosition = _crestBase + Vector3.up * (LiftHeight * t);
-        _crest.transform.localScale = new Vector3(scale.x, scale.y, 1f);
+        _crest!.transform.localPosition = _crestBase + Vector3.up * (LiftHeight * Mathf.SmoothStep(0f, 1f, _lift));
+        if (_slideRoutine == null) LayoutCarried(_index, _index, 1f); // while sliding, the slide does it
     }
 
     // --- display ----------------------------------------------------------------------------
@@ -1020,6 +1020,7 @@ internal sealed class PresetPanel : MonoBehaviour
     private void LayoutCarried(int from, int to, float blend)
     {
         float spacing = Get<float>(FCrestSpacing);
+        float light = Mathf.Lerp(1f, CarryNeighbourAlpha, _lift);
         foreach (var kv in _thumbs)
         {
             if (!kv.Value) continue;
@@ -1032,7 +1033,7 @@ internal sealed class PresetPanel : MonoBehaviour
             // Same fading as in Layout, and out of sight while passing under the carried crest.
             float distance = Mathf.Abs(place);
             var group = kv.Value.GetComponent<NestedFadeGroupBase>();
-            if (group) group.FadeTo(Mathf.Clamp01(2f - distance) * Mathf.Clamp01(distance), 0f, null, isRealtime: true);
+            if (group) group.FadeTo(Mathf.Clamp01(2f - distance) * Mathf.Clamp01(distance) * light, 0f, null, isRealtime: true);
         }
     }
 
@@ -1043,17 +1044,12 @@ internal sealed class PresetPanel : MonoBehaviour
         return places == 1 ? offset : places == -1 ? -offset : 0f;
     }
 
-    private static Vector2 DefaultScale(InventoryToolCrest crest)
-    {
-        var scale = (Vector2)FDefaultScale.GetValue(crest);
-        return scale == Vector2.zero ? Vector2.one : scale;
-    }
-
     private void SetLook(InventoryToolCrest crest, float selected)
     {
         var source = _crest ? _crest! : crest;
-        var defaultScale = DefaultScale(source);
+        var defaultScale = (Vector2)FDefaultScale.GetValue(source);
         var deselectedScale = (Vector2)FDeselectedScale.GetValue(source);
+        if (defaultScale == Vector2.zero) defaultScale = Vector2.one;
 
         float flash = 1f - selected;
         if (FCrestSprite.GetValue(crest) is NestedFadeGroupSpriteRenderer sprite && sprite)
