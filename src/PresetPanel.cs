@@ -32,6 +32,9 @@ internal sealed class PresetPanel : MonoBehaviour
     private const float LiftTime = 0.12f;
     private const float CarryNeighbourAlpha = 0.3f;
     private const float GlowAlpha = 0.35f; // soft light behind it
+    private const float GlowScale = 1f / 0.35f; // the game's glow pictures are drawn at 35% of the size of their crest
+    private const float BeastGlowScale = GlowScale * 1.25f; // spread out behind the claws, looks better on this one
+    private const string BeastCrest = "Warrior";
 
     // --- reflection into the game's private members ---------------------------------------
     private static readonly Type ListType = typeof(InventoryToolCrestList);
@@ -640,7 +643,7 @@ internal sealed class PresetPanel : MonoBehaviour
 
         var crest = crestSprite.transform;
         var (crestScale, parentScale) = (crest.lossyScale, parent.lossyScale);
-        float fit = GlowFit(picture!, crestSprite.Sprite);
+        float fit = _crestId == BeastCrest ? BeastGlowScale : GlowScale;
         _glow.transform.SetPositionAndRotation(crest.position + Vector3.forward * 0.01f, crest.rotation); // just behind the crest
         _glow.transform.localScale = new Vector3(
             parentScale.x != 0f ? crestScale.x / parentScale.x * fit : fit,
@@ -648,17 +651,6 @@ internal sealed class PresetPanel : MonoBehaviour
 
         // The crest's alpha includes every fade of the pane around it, so the light leaves together with the inventory.
         _glow.color = new Color(1f, 1f, 1f, GlowAlpha * Mathf.SmoothStep(0f, 1f, _lift) * crestSprite.Color.a);
-    }
-
-    /// <summary>1 if the glow is drawn to the same scale as its crest, otherwise what makes it a little larger than it.</summary>
-    private static float GlowFit(Sprite glow, Sprite? crest)
-    {
-        if (!crest) return 1f;
-        float glowSize = Mathf.Max(glow.bounds.size.x, glow.bounds.size.y);
-        float crestSize = Mathf.Max(crest!.bounds.size.x, crest.bounds.size.y);
-        if (glowSize <= 0f || crestSize <= 0f) return 1f;
-        float ratio = glowSize / crestSize;
-        return ratio is >= 0.95f and <= 2.2f ? 1f : 1.2f / ratio;
     }
 
     // --- display ----------------------------------------------------------------------------
