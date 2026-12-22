@@ -5,7 +5,7 @@ schemaVersion = "0.0.1"
 # The name of the team you are publishing as
 namespace = "Harryliuliu"
 # max 250 characters
-description = "Three tool-loadout presets per crest, browsed and equipped from the game's own crest screen. 每个纹章 3 套配装预设，在原版换纹章界面里切换。"
+description = "Up to 10 tool-loadout presets per crest, browsed and equipped from the game's own crest screen. 每个纹章最多 10 套配装预设，在原版换纹章界面里切换。"
 
 # Replace this with a correct repo URL if the default is not accurate
 websiteUrl = "https://github.com/Harryliuliu/Silksong.CrestPresetsMod"

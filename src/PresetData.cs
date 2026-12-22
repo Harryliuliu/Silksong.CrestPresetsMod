@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace CrestPresets;
@@ -20,20 +21,51 @@ public class PresetSaveData
     }
 }
 
+/// <summary>
+/// The presets of one crest. The player sees them as pages: every saved preset plus one empty page at the end
+/// (never fewer than <see cref="MinPages"/>). Saving on the empty page adds a preset, removing one closes the gap.
+/// </summary>
 public class CrestPresetSet
 {
-    public const int SlotCount = 3;
+    public const int MinPages = 3;
+    public const int MaxPages = 10;
 
     /// <summary>Index of the preset last saved or applied on this crest, -1 if none.</summary>
     public int ActiveIndex { get; set; } = -1;
 
+    /// <summary>Saved presets; null = an empty page before a later preset. Never ends with null.</summary>
     public List<LoadoutSnapshot?> Presets { get; set; } = new();
+
+    // Not public: the save file only needs the two properties above.
+    internal int PageCount => Math.Max(MinPages, Math.Min(MaxPages, Presets.Count + 1));
+
+    public LoadoutSnapshot? Get(int index) => index >= 0 && index < Presets.Count ? Presets[index] : null;
+
+    public void Save(int index, LoadoutSnapshot snapshot)
+    {
+        if (index < 0 || index >= MaxPages) return;
+        while (Presets.Count <= index) Presets.Add(null);
+        Presets[index] = snapshot;
+        ActiveIndex = index;
+    }
+
+    public bool CanRemove(int index) => index >= 0 && index < Presets.Count;
+
+    /// <summary>Removes a page; later presets move up by one.</summary>
+    public void Remove(int index)
+    {
+        if (!CanRemove(index)) return;
+        Presets.RemoveAt(index);
+        if (ActiveIndex == index) ActiveIndex = -1;
+        else if (ActiveIndex > index) ActiveIndex--;
+        Normalize();
+    }
 
     public void Normalize()
     {
         Presets ??= new List<LoadoutSnapshot?>();
-        while (Presets.Count < SlotCount) Presets.Add(null);
-        if (ActiveIndex >= SlotCount) ActiveIndex = -1;
+        while (Presets.Count > 0 && Presets[Presets.Count - 1] == null) Presets.RemoveAt(Presets.Count - 1);
+        if (Get(ActiveIndex) == null) ActiveIndex = -1;
     }
 }
 

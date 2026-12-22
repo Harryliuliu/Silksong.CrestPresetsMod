@@ -15,13 +15,19 @@ public class CrestPresetsPlugin : BaseUnityPlugin, ISaveDataMod<PresetSaveData>
 {
     public const string Id = "io.github.harryliuliu.crestpresets";
     public const string Name = "CrestPresets";
-    public const string Version = "0.3.3";
+    public const string Version = "0.4.0";
+
+    private const int HotkeyCount = 3;
 
     internal static CrestPresetsPlugin Instance { get; private set; } = null!;
     internal static ManualLogSource Log { get; private set; } = null!;
     internal bool IncludeShared => _includeShared.Value;
     internal Platform.MenuActions PresetAction =>
         _presetButton.Value == PresetButton.Super ? Platform.MenuActions.Super : Platform.MenuActions.Extra;
+
+    /// <summary>Deletes a preset: whichever of the two free menu buttons does not open the presets.</summary>
+    internal Platform.MenuActions DeleteAction =>
+        _presetButton.Value == PresetButton.Super ? Platform.MenuActions.Extra : Platform.MenuActions.Super;
 
     private PresetSaveData _saveData = new();
 
@@ -32,8 +38,8 @@ public class CrestPresetsPlugin : BaseUnityPlugin, ISaveDataMod<PresetSaveData>
         set => _saveData = value ?? new PresetSaveData();
     }
 
-    private readonly ConfigEntry<KeyboardShortcut>[] _loadKeys = new ConfigEntry<KeyboardShortcut>[CrestPresetSet.SlotCount];
-    private readonly ConfigEntry<KeyboardShortcut>[] _saveKeys = new ConfigEntry<KeyboardShortcut>[CrestPresetSet.SlotCount];
+    private readonly ConfigEntry<KeyboardShortcut>[] _loadKeys = new ConfigEntry<KeyboardShortcut>[HotkeyCount];
+    private readonly ConfigEntry<KeyboardShortcut>[] _saveKeys = new ConfigEntry<KeyboardShortcut>[HotkeyCount];
     private ConfigEntry<bool> _includeShared = null!;
     private ConfigEntry<PresetButton> _presetButton = null!;
 
@@ -48,14 +54,16 @@ public class CrestPresetsPlugin : BaseUnityPlugin, ISaveDataMod<PresetSaveData>
         _presetButton = Config.Bind("Controls", "Preset button", PresetButton.Extra,
             "Button that opens a crest's presets on the crest screen (hold it to save). Uses the game's own menu " +
             "buttons, so rebinding and controller icons work automatically. Extra = keyboard dash key / controller " +
-            "left face button (X, Square). Super = the change-crest key / controller top face button (Y, Triangle).\n" +
+            "left face button (X, Square). Super = the change-crest key / controller top face button (Y, Triangle). " +
+            "The other one of the two deletes a preset (hold).\n" +
             "换纹章界面里打开预设的按键（按住为保存）。用的是游戏自己的菜单键，改键和手柄图标会自动跟着变。" +
-            "Extra = 键盘冲刺键 / 手柄左侧面键（X、□）；Super = 更换纹章键 / 手柄上方面键（Y、△）。");
+            "Extra = 键盘冲刺键 / 手柄左侧面键（X、□）；Super = 更换纹章键 / 手柄上方面键（Y、△）。" +
+            "两个里没选的那个，在预设界面里用来删除预设（按住）。");
         _includeShared = Config.Bind("Rules", "Presets include shared slots", true,
             "If true, a preset also restores the two shared (Vesticrest) slots. " +
             "If false, shared slots are never changed and a preset tool that is already in a shared slot is left out.\n" +
             "开启时，预设也会还原两个共享槽；关闭时不改动共享槽，已经在共享槽里的工具会被跳过。");
-        for (int i = 0; i < CrestPresetSet.SlotCount; i++)
+        for (int i = 0; i < HotkeyCount; i++)
         {
             _loadKeys[i] = Config.Bind("Optional hotkeys", $"Load preset {i + 1}", KeyboardShortcut.Empty,
                 $"Optional: equip preset {i + 1} of the current crest without opening the inventory (at a bench). Example: F5\n" +
@@ -70,11 +78,11 @@ public class CrestPresetsPlugin : BaseUnityPlugin, ISaveDataMod<PresetSaveData>
 
     private void Update()
     {
-        for (int i = 0; i < CrestPresetSet.SlotCount; i++)
+        for (int i = 0; i < HotkeyCount; i++)
         {
             if (_saveKeys[i].Value.IsDown()) { SavePreset(i); return; }
         }
-        for (int i = 0; i < CrestPresetSet.SlotCount; i++)
+        for (int i = 0; i < HotkeyCount; i++)
         {
             if (_loadKeys[i].Value.IsDown()) { LoadPreset(i); return; }
         }
@@ -85,9 +93,9 @@ public class CrestPresetsPlugin : BaseUnityPlugin, ISaveDataMod<PresetSaveData>
         string? crestId = PresetService.CurrentCrestId;
         if (string.IsNullOrEmpty(crestId) || ToolItemManager.IsCursed) return;
         var set = SaveData.GetOrCreate(crestId!);
-        set.Presets[index] = PresetService.Capture(crestId!);
-        set.ActiveIndex = index;
-        Logger.LogInfo($"Saved preset {index + 1} for {crestId}: [{string.Join(", ", set.Presets[index]!.CrestTools)}]");
+        var snap = PresetService.Capture(crestId!);
+        set.Save(index, snap);
+        Logger.LogInfo($"Saved preset {index + 1} for {crestId}: [{string.Join(", ", snap.CrestTools)}]");
         Toast(Text.Saved(index));
     }
 
@@ -101,7 +109,7 @@ public class CrestPresetsPlugin : BaseUnityPlugin, ISaveDataMod<PresetSaveData>
             return;
         }
         var set = SaveData.GetOrCreate(crestId!);
-        var snap = set.Presets[index];
+        var snap = set.Get(index);
         if (snap == null)
         {
             Toast(Text.Empty(index));
@@ -159,7 +167,23 @@ internal static class Text
 
     public static string Presets => Zh ? "切换预设" : "Change Preset";
     public static string HoldToSave => Zh ? "保存预设" : "Save Preset";
-    public static string PresetLabel(int i) => Zh ? "预设" + Number(i) : "Preset " + (i + 1);
+    public static string HoldToDelete => Zh ? "删除预设" : "Delete Preset";
+
+    /// <param name="hasGlyph">Whether the font that will show the label has a character.</param>
+    public static string PresetLabel(int i, System.Func<char, bool> hasGlyph)
+    {
+        if (!Zh) return "Preset " + (i + 1);
+        string number = Number(i);
+        foreach (char c in number)
+        {
+            if (!hasGlyph(c)) return "预设" + (i + 1);
+        }
+        return "预设" + number;
+    }
+
+    public static string Deleted(bool othersMoved) => othersMoved
+        ? (Zh ? "已删除，后面的预设往前补了一位" : "Deleted. Later presets moved up")
+        : (Zh ? "已删除" : "Deleted");
 
     /// <summary>Text under the crest in the preset view. Tools and shared slots are shown as icons, not text.</summary>
     public static string Summary(LoadoutSnapshot? snap, bool lastUsed)
@@ -189,6 +213,7 @@ internal static class Text
     };
 
     // The game font has no Roman numeral glyphs (they render as boxes), so use plain characters.
-    private static string Number(int i) => i switch { 0 => "一", 1 => "二", 2 => "三", _ => (i + 1).ToString() };
+    private const string Numbers = "一二三四五六七八九十";
+    private static string Number(int i) => i < Numbers.Length ? Numbers[i].ToString() : (i + 1).ToString();
     private static string Roman(int i) => Zh ? Number(i) : (i + 1).ToString();
 }

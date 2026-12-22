@@ -17,7 +17,7 @@ cat > "$STAGE/manifest.json" <<JSON
   "author": "Harryliuliu",
   "version_number": "$VERSION",
   "website_url": "https://github.com/Harryliuliu/Silksong.CrestPresetsMod",
-  "description": "Three tool-loadout presets per crest, browsed and equipped from the game's own crest screen.",
+  "description": "Up to 10 tool-loadout presets per crest, browsed and equipped from the game's own crest screen.",
   "dependencies": [
     "BepInEx-BepInExPack_Silksong-5.4.2304",
     "silksong_modding-DataManager-1.2.2",
