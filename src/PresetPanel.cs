@@ -35,6 +35,12 @@ internal sealed class PresetPanel : MonoBehaviour
     private const float GlowScale = 1f / 0.35f; // the game's glow pictures are drawn at 35% of the size of their crest
     private const float BeastGlowScale = GlowScale * 1.25f; // spread out behind the claws, looks better on this one
     private const string BeastCrest = "Warrior";
+    // On these crests the glow picture is not drawn in the same place as the crest: what moves it there, in the crest's units.
+    private static readonly Dictionary<string, Vector3> GlowShift = new()
+    {
+        ["Spell"] = new Vector3(0.09f, -0.06f),
+        ["Wanderer"] = new Vector3(0.02f, -0.06f),
+    };
 
     // --- reflection into the game's private members ---------------------------------------
     private static readonly Type ListType = typeof(InventoryToolCrestList);
@@ -644,7 +650,9 @@ internal sealed class PresetPanel : MonoBehaviour
         var crest = crestSprite.transform;
         var (crestScale, parentScale) = (crest.lossyScale, parent.lossyScale);
         float fit = _crestId == BeastCrest ? BeastGlowScale : GlowScale;
-        _glow.transform.SetPositionAndRotation(crest.position + Vector3.forward * 0.01f, crest.rotation); // just behind the crest
+        GlowShift.TryGetValue(_crestId, out var shift); // zero for the others
+        _glow.transform.SetPositionAndRotation(
+            crest.position + crest.TransformVector(shift) + Vector3.forward * 0.01f, crest.rotation); // just behind the crest
         _glow.transform.localScale = new Vector3(
             parentScale.x != 0f ? crestScale.x / parentScale.x * fit : fit,
             parentScale.y != 0f ? crestScale.y / parentScale.y * fit : fit, 1f);
