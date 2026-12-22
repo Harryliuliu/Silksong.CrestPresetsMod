@@ -10,7 +10,7 @@ DLL=bin/Release/netstandard2.1/CrestPresets.dll
 STAGE=$(mktemp -d)
 cp "$DLL" "$STAGE/"
 cp thunderstore/icon.png "$STAGE/icon.png"
-cp README.md "$STAGE/README.md"
+cp README.md CHANGELOG.md "$STAGE/"
 cat > "$STAGE/manifest.json" <<JSON
 {
   "name": "CrestPresets",
