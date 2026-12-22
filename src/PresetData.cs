@@ -61,6 +61,19 @@ public class CrestPresetSet
         Normalize();
     }
 
+    /// <summary>Moves a preset to another place among the saved ones; those in between shift by one.</summary>
+    public void Move(int from, int to)
+    {
+        if (from == to || !CanRemove(from) || !CanRemove(to)) return;
+        var moved = Presets[from];
+        Presets.RemoveAt(from);
+        Presets.Insert(to, moved);
+        if (ActiveIndex == from) ActiveIndex = to;
+        else if (from < ActiveIndex && ActiveIndex <= to) ActiveIndex--;
+        else if (to <= ActiveIndex && ActiveIndex < from) ActiveIndex++;
+        Normalize();
+    }
+
     public void Normalize()
     {
         Presets ??= new List<LoadoutSnapshot?>();

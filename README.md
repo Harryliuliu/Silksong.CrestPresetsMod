@@ -11,12 +11,13 @@ A BepInEx mod for Hollow Knight: Silksong: up to 10 tool-loadout presets per cre
 - 按住预设键约 1 秒：把这个纹章当前的配装存进选中的预设
 - 增加预设：最右边总有一个空的预设，存进去就多一套（最少显示 3 格，最多 10 套）
 - 删除预设：按住另一个键约 1 秒（默认是「更换纹章」键 / 手柄上方面键），后面的预设会往前补位；提前松开就不会删
+- 调换位置：按**上**拿起这套预设，左右移动，**确认**（或再按一次上 / 下）放下，**返回**则放回原处
 - 确认：装备预设（与换纹章规则相同，需在长椅上）
 - 返回：回到换纹章界面
 
 预设按存档位保存（Silksong.DataManager），不修改游戏存档本身。
 
-On the crest screen, rest on a crest and press the preset button (default: the game's Extra button, i.e. the dash key on keyboard / left face button on a controller). Left/right browses presets, hold the button to save the current loadout, confirm equips (at a bench), cancel goes back. There is always an empty preset at the end: save into it to add one (up to 10). Hold the other button (default: change-crest key / top face button) to delete a preset; later ones move up.
+On the crest screen, rest on a crest and press the preset button (default: the game's Extra button, i.e. the dash key on keyboard / left face button on a controller). Left/right browses presets, hold the button to save the current loadout, confirm equips (at a bench), cancel goes back. There is always an empty preset at the end: save into it to add one (up to 10). Hold the other button (default: change-crest key / top face button) to delete a preset; later ones move up. Press up to pick a preset up, left/right to move it, confirm to put it down or cancel to put it back.
 
 ## 设置 / Settings
 `BepInEx/config/io.github.harryliuliu.crestpresets.cfg`；装了 [ModMenu](https://thunderstore.io/c/hollow-knight-silksong/p/silksong_modding/ModMenu/) 的话，也可以在游戏的「选项 → Mod 选项」里改。

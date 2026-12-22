@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Text;
+using GlobalEnums;
 using GlobalSettings;
 using HarmonyLib;
 using TMProOld;
@@ -23,6 +24,11 @@ internal sealed class PresetPanel : MonoBehaviour
     private const int ThumbCopies = 3;           // most neighbours on screen at once (while sliding)
     private const float PromptRowFactor = 1.35f; // row spacing of stacked prompts, relative to the button icon height
     private const float SlotScaleOther = 0.7f;   // InventoryToolCrest._slotScaleOther
+
+    // A preset that has been picked up floats a little above the row (local units; the crests are 4.5 apart).
+    private const float LiftHeight = 0.35f;
+    private const float LiftScale = 1.08f;
+    private const float LiftTime = 0.12f;
 
     // --- reflection into the game's private members ---------------------------------------
     private static readonly Type ListType = typeof(InventoryToolCrestList);
@@ -66,6 +72,7 @@ internal sealed class PresetPanel : MonoBehaviour
     private static readonly FieldInfo FFailedAudio = AccessTools.Field(ManagerType, "failedAudioTable");
     private static readonly FieldInfo FToolTween = AccessTools.Field(ManagerType, "tweenTool");
     private static readonly FieldInfo FUnequipAudio = AccessTools.Field(typeof(InventoryItemToolTween), "returnSound");
+    private static readonly FieldInfo FEquipAudio = AccessTools.Field(typeof(InventoryItemToolTween), "placeSound");
 
     private static readonly Type SlotType = typeof(InventoryToolCrestSlot);
     private static readonly MethodInfo MSlotPlayAnim = AccessTools.Method(SlotType, "PlayAnim");
@@ -91,6 +98,13 @@ internal sealed class PresetPanel : MonoBehaviour
     private float _holdTime;
     private Coroutine? _feedbackRoutine; // short animation after saving or deleting
 
+    // moving a preset: picked up, carried left/right, put down
+    private bool _carrying;
+    private bool _verticalHeld;
+    private float _lift; // 0 = in the row, 1 = floating above it
+    private int _carryFrom, _carryActive;
+    private List<LoadoutSnapshot?> _carryOrder = new(); // order before it was picked up, for cancel
+
     // neighbouring presets, drawn like the game's neighbouring crests
     // Copies are made once and then only shown/hidden: destroying them leaves the game's fade groups and panes
     // holding references to dead objects (v0.3 bug: the whole tools pane stayed faint).
@@ -111,7 +125,7 @@ internal sealed class PresetPanel : MonoBehaviour
     private NestedFadeGroupBase? _promptSource;
     private SpriteRenderer? _srcIcon;
     private TMP_Text? _srcText;
-    private PromptRow? _presetPrompt, _deletePrompt;
+    private PromptRow? _presetPrompt, _deletePrompt, _movePrompt;
 
     public bool Active { get; private set; }
 
@@ -130,6 +144,8 @@ internal sealed class PresetPanel : MonoBehaviour
     private CrestPresetSet Set => CrestPresetsPlugin.Instance.SaveData.GetOrCreate(_crestId);
     private T Get<T>(FieldInfo f) => (T)f.GetValue(_list);
     private int Count => Set.PageCount;
+    private int LastIndex => (_carrying ? Set.Presets.Count : Count) - 1; // the empty last page stays last
+    private bool CanPickUp => Set.Presets.Count > 1 && Set.Get(_index) != null;
     private static Platform.MenuActions PresetAction => CrestPresetsPlugin.Instance.PresetAction;
     private static Platform.MenuActions DeleteAction => CrestPresetsPlugin.Instance.DeleteAction;
 
@@ -187,6 +203,14 @@ internal sealed class PresetPanel : MonoBehaviour
             return false;
         }
 
+        bool verticalPressed = CheckVerticalPress(actions);
+        if (_carrying)
+        {
+            if (pressed == Platform.MenuActions.Cancel) PutDown(keep: false);
+            else if (pressed == Platform.MenuActions.Submit || verticalPressed) PutDown(keep: true);
+            return true;
+        }
+
         // Hold the preset button to save the current loadout into the selected preset, the other one to delete it.
         var hold = HoldAction.None;
         if (_waitRelease)
@@ -204,7 +228,11 @@ internal sealed class PresetPanel : MonoBehaviour
         if (hold != _hold)
         {
             CancelHold();
-            if (hold != HoldAction.None) StopFeedback();
+            if (hold != HoldAction.None)
+            {
+                StopFeedback();
+                SettleLift();
+            }
             if (hold == HoldAction.Delete) FinishSlide();
             _hold = hold;
         }
@@ -233,6 +261,24 @@ internal sealed class PresetPanel : MonoBehaviour
         {
             ApplySelected();
         }
+        else if (verticalPressed && actions.Up.Value > actions.Down.Value && CanPickUp)
+        {
+            PickUp();
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// True once per deliberate press of up or down. A stick pushed sideways is never perfectly level, and that must
+    /// not pick up or put down a preset.
+    /// </summary>
+    private bool CheckVerticalPress(HeroActions actions)
+    {
+        float vertical = Mathf.Max(actions.Up.Value, actions.Down.Value);
+        float sideways = Mathf.Max(actions.Left.Value, actions.Right.Value);
+        if (vertical < 0.4f) _verticalHeld = false;
+        if (_verticalHeld || vertical < 0.6f || sideways > 0.4f) return false;
+        _verticalHeld = true;
         return true;
     }
 
@@ -243,15 +289,18 @@ internal sealed class PresetPanel : MonoBehaviour
         try
         {
             int from = _index;
-            int to = Mathf.Clamp(_index + Math.Sign(direction), 0, Count - 1);
+            int to = Mathf.Clamp(_index + Math.Sign(direction), 0, LastIndex);
             if (to == from) return; // same as the game at the end of the crest list
             CancelHold(); // never save or delete a preset other than the one the button was pressed on
             _waitRelease = true;
             StopFeedback();
             FinishSlide();
+            if (_carrying) Set.Move(from, to);
+            else SettleLift();
             _index = to;
 
-            // The thumbnail that showed the new preset now shows the one we are leaving.
+            // The thumbnail that showed the new preset now shows the one we are leaving. While carrying a preset it
+            // keeps its content: the two change places.
             if (_thumbs.TryGetValue(to, out var thumb))
             {
                 _thumbs.Remove(to);
@@ -263,7 +312,8 @@ internal sealed class PresetPanel : MonoBehaviour
             var arrow = Get<BaseAnimator>(direction > 0 ? FRightArrow : FLeftArrow);
             if (arrow) arrow.StartAnimation();
             PlayAudio(FScrollAudio);
-            ShowSelectedPreset(animate: false);
+            if (_carrying) UpdateInfo();
+            else ShowSelectedPreset(animate: false);
             if (_crest && isActiveAndEnabled) _slideRoutine = StartCoroutine(Slide(from, to));
         }
         catch (Exception e)
@@ -275,11 +325,12 @@ internal sealed class PresetPanel : MonoBehaviour
 
     public void RefreshPrompt()
     {
-        if (_presetPrompt == null || _deletePrompt == null || !_manager) return;
+        if (_presetPrompt == null || _deletePrompt == null || _movePrompt == null || !_manager) return;
         bool show = _manager!.EquipState == InventoryItemToolManager.EquipStates.SwitchCrest &&
                     _promptSource && _promptSource!.gameObject.activeSelf;
-        _presetPrompt.Show(show, PresetAction, Active ? Text.HoldToSave : Text.Presets);
-        _deletePrompt.Show(show && Active && Set.CanRemove(_index), DeleteAction, Text.HoldToDelete);
+        _presetPrompt.Show(show && !_carrying, Active ? Text.HoldToSave : Text.Presets, PresetAction);
+        _deletePrompt.Show(show && Active && !_carrying && Set.CanRemove(_index), Text.HoldToDelete, DeleteAction);
+        _movePrompt.Show(show && Active && (_carrying || CanPickUp), _carrying ? Text.PutDown : Text.PickUp);
         LayoutPrompts();
     }
 
@@ -287,13 +338,15 @@ internal sealed class PresetPanel : MonoBehaviour
     {
         try
         {
+            AnimateLift();
             LayoutPrompts();
         }
         catch (Exception e)
         {
-            CrestPresetsPlugin.Log.LogError($"Preset prompt layout error: {e}");
+            CrestPresetsPlugin.Log.LogError($"Preset layout error: {e}");
             _presetPrompt?.Hide();
             _deletePrompt?.Hide();
+            _movePrompt?.Hide();
         }
     }
 
@@ -313,6 +366,9 @@ internal sealed class PresetPanel : MonoBehaviour
         _waitRelease = true;
         _hold = HoldAction.None;
         _holdTime = 0f;
+        _carrying = false;
+        _verticalHeld = true; // up has to be released first if it is already held
+        _lift = 0f;
         Active = true;
         _crestBase = HomeLocalPosition(_crest);
 
@@ -345,6 +401,12 @@ internal sealed class PresetPanel : MonoBehaviour
         CancelHold();
         StopFeedback();
         FinishSlide();
+        if (_carrying)
+        {
+            RestoreCarryOrder(); // closed while carrying: as if it had not been picked up
+            _carrying = false;
+        }
+        SettleLift();
         Active = false;
         SetSlotFlash(0f);
         HideShared();
@@ -378,7 +440,7 @@ internal sealed class PresetPanel : MonoBehaviour
     private void ForceClose()
     {
         try { Exit(silent: true); }
-        catch { Active = false; }
+        catch { Active = _carrying = false; }
         try { HideCopies(); }
         catch { /* best effort */ }
     }
@@ -417,6 +479,7 @@ internal sealed class PresetPanel : MonoBehaviour
 
         StopFeedback();
         FinishSlide();
+        SettleLift();
         Active = false;
         SetSlotFlash(0f);
         RefreshPrompt();
@@ -456,7 +519,7 @@ internal sealed class PresetPanel : MonoBehaviour
         _index = Mathf.Min(_index, set.PageCount - 1);
         ShowSelectedPreset(animate: false, Text.Deleted(othersMoved));
         RefreshThumbs();
-        PlayUnequipSound();
+        PlayToolSound(FUnequipAudio);
         _feedbackRoutine = StartCoroutine(NextPresetAppears());
     }
 
@@ -468,6 +531,76 @@ internal sealed class PresetPanel : MonoBehaviour
         _holdTime = 0f;
     }
 
+    // --- moving a preset ----------------------------------------------------------------------
+    // Works like picking up a tool on the tools screen: the preset floats in the middle while the row slides
+    // underneath, and takes the place it is put down on.
+
+    private void PickUp()
+    {
+        StopFeedback();
+        FinishSlide();
+        var set = Set;
+        _carryFrom = _index;
+        _carryActive = set.ActiveIndex;
+        _carryOrder = set.Presets.ToList();
+        _carrying = true;
+        PlayToolSound(FUnequipAudio);
+        UpdateInfo();
+    }
+
+    private void PutDown(bool keep)
+    {
+        FinishSlide();
+        bool moved = _index != _carryFrom;
+        if (moved && !keep) RestoreCarryOrder();
+        _carrying = false;
+        _waitRelease = true;
+        if (moved && keep)
+        {
+            CrestPresetsPlugin.Log.LogInfo($"Moved preset {_carryFrom + 1} to {_index + 1} on {_crestId}");
+            CrestPresetsPlugin.Instance.WritePresetsNow();
+        }
+        else if (moved)
+        {
+            RefreshThumbs();
+        }
+        PlayToolSound(FEquipAudio);
+        UpdateInfo();
+    }
+
+    private void RestoreCarryOrder()
+    {
+        var set = Set;
+        set.Presets = _carryOrder.ToList();
+        set.ActiveIndex = _carryActive;
+        _index = _carryFrom;
+    }
+
+    private void AnimateLift()
+    {
+        float target = _carrying ? 1f : 0f;
+        if (!Active || _lift == target) return;
+        _lift = Mathf.MoveTowards(_lift, target, Time.unscaledDeltaTime / LiftTime);
+        ApplyLift();
+    }
+
+    /// <summary>Puts the crest back into the row at once, before something else moves it.</summary>
+    private void SettleLift()
+    {
+        if (_lift == 0f) return;
+        _lift = 0f;
+        ApplyLift();
+    }
+
+    private void ApplyLift()
+    {
+        if (!_crest) return;
+        float t = Mathf.SmoothStep(0f, 1f, _lift);
+        var scale = DefaultScale(_crest!) * Mathf.Lerp(1f, LiftScale, t);
+        _crest!.transform.localPosition = _crestBase + Vector3.up * (LiftHeight * t);
+        _crest.transform.localScale = new Vector3(scale.x, scale.y, 1f);
+    }
+
     // --- display ----------------------------------------------------------------------------
     private void ShowSelectedPreset(bool animate, string? notice = null)
     {
@@ -475,8 +608,14 @@ internal sealed class PresetPanel : MonoBehaviour
         var snap = Set.Get(_index);
         FillSlots(_crest!, snap, animate);
         FillShared(snap, animate);
+        UpdateInfo(notice);
+    }
+
+    /// <summary>Everything around the crest: arrows, name, description, prompts.</summary>
+    private void UpdateInfo(string? notice = null)
+    {
         UpdateArrows();
-        UpdateTexts(snap, notice);
+        UpdateTexts(Set.Get(_index), notice ?? (_carrying ? Text.Carrying : null));
         RefreshPrompt();
     }
 
@@ -537,7 +676,7 @@ internal sealed class PresetPanel : MonoBehaviour
         var left = Get<NestedFadeGroupBase>(FLeftArrowGroup);
         var right = Get<NestedFadeGroupBase>(FRightArrowGroup);
         if (left) left.FadeTo(_index > 0 ? 1 : 0, fade, null, isRealtime: true);
-        if (right) right.FadeTo(_index < Count - 1 ? 1 : 0, fade, null, isRealtime: true);
+        if (right) right.FadeTo(_index < LastIndex ? 1 : 0, fade, null, isRealtime: true);
     }
 
     private void UpdateTexts(LoadoutSnapshot? snap, string? notice)
@@ -632,12 +771,12 @@ internal sealed class PresetPanel : MonoBehaviour
         audio.SpawnAndPlayOneShot(Audio.DefaultUIAudioSourcePrefab, _list.transform.position);
     }
 
-    private void PlayUnequipSound()
+    /// <summary>The game's sounds of a tool leaving its slot or being put into one.</summary>
+    private void PlayToolSound(FieldInfo? sound)
     {
-        // The sound of a tool leaving its slot.
         var tween = FToolTween?.GetValue(Manager) as InventoryItemToolTween;
-        if (!tween || FUnequipAudio == null) return;
-        var audio = (AudioEvent)FUnequipAudio.GetValue(tween);
+        if (!tween || sound == null) return;
+        var audio = (AudioEvent)sound.GetValue(tween);
         audio.SpawnAndPlayOneShot(Audio.DefaultUIAudioSourcePrefab, _list.transform.position);
     }
 
@@ -815,7 +954,8 @@ internal sealed class PresetPanel : MonoBehaviour
         float total = Mathf.Max(scroll, look);
         for (float t = 0f; t < total; t += Time.unscaledDeltaTime)
         {
-            Layout(from, to, Mathf.Clamp01(t / scroll), Mathf.Clamp01(t / look), includeCrest: true);
+            if (_carrying) LayoutCarried(from, to, Mathf.Clamp01(t / scroll));
+            else Layout(from, to, Mathf.Clamp01(t / scroll), Mathf.Clamp01(t / look), includeCrest: true);
             yield return null;
         }
         _slideRoutine = null;
@@ -832,6 +972,11 @@ internal sealed class PresetPanel : MonoBehaviour
 
     private void EndSlide()
     {
+        if (_carrying)
+        {
+            LayoutCarried(_slideTo, _slideTo, 1f); // the crest itself keeps floating
+            return;
+        }
         Layout(_slideTo, _slideTo, 1f, 1f, includeCrest: true);
         if (_crest)
         {
@@ -848,15 +993,13 @@ internal sealed class PresetPanel : MonoBehaviour
     {
         if (!_crest) return;
         float spacing = Get<float>(FCrestSpacing);
-        float adjacent = Get<float>(FAdjacentOffset);
-        float Adj(int d) => d == 1 ? adjacent : d == -1 ? -adjacent : 0f;
         float view = Mathf.Lerp(spacing * from, spacing * to, scrollBlend);
 
         for (int k = 0, count = Count; k < count; k++)
         {
             InventoryToolCrest? obj = k == to ? (includeCrest ? _crest : null) : _thumbs.TryGetValue(k, out var t) ? t : null;
             if (!obj) continue;
-            float x = _crestBase.x + spacing * k + Mathf.Lerp(Adj(k - from), Adj(k - to), scrollBlend) - view;
+            float x = _crestBase.x + spacing * k + Mathf.Lerp(AdjacentOffset(k - from), AdjacentOffset(k - to), scrollBlend) - view;
             obj!.transform.localPosition = new Vector3(x, _crestBase.y, _crestBase.z);
             SetLook(obj, Mathf.Lerp(k == from ? 1f : 0f, k == to ? 1f : 0f, lookBlend));
             if (obj != _crest)
@@ -870,12 +1013,47 @@ internal sealed class PresetPanel : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// The row while a preset is carried from <paramref name="from"/> to <paramref name="to"/>: the carried one stays
+    /// in the middle, the neighbour it changes places with passes underneath, the others move up by one.
+    /// </summary>
+    private void LayoutCarried(int from, int to, float blend)
+    {
+        float spacing = Get<float>(FCrestSpacing);
+        foreach (var kv in _thumbs)
+        {
+            if (!kv.Value) continue;
+            int before = (kv.Key == from ? to : kv.Key) - from; // places away from the middle
+            int after = kv.Key - to;
+            float place = Mathf.Lerp(before, after, blend);
+            float x = _crestBase.x + spacing * place + Mathf.Lerp(AdjacentOffset(before), AdjacentOffset(after), blend);
+            kv.Value.transform.localPosition = new Vector3(x, _crestBase.y, _crestBase.z);
+            SetLook(kv.Value, 0f);
+            // Same fading as in Layout, and out of sight while passing under the carried crest.
+            float distance = Mathf.Abs(place);
+            var group = kv.Value.GetComponent<NestedFadeGroupBase>();
+            if (group) group.FadeTo(Mathf.Clamp01(2f - distance) * Mathf.Clamp01(distance), 0f, null, isRealtime: true);
+        }
+    }
+
+    /// <summary>The game moves the crests directly next to the selected one a bit further out.</summary>
+    private float AdjacentOffset(int places)
+    {
+        float offset = Get<float>(FAdjacentOffset);
+        return places == 1 ? offset : places == -1 ? -offset : 0f;
+    }
+
+    private static Vector2 DefaultScale(InventoryToolCrest crest)
+    {
+        var scale = (Vector2)FDefaultScale.GetValue(crest);
+        return scale == Vector2.zero ? Vector2.one : scale;
+    }
+
     private void SetLook(InventoryToolCrest crest, float selected)
     {
         var source = _crest ? _crest! : crest;
-        var defaultScale = (Vector2)FDefaultScale.GetValue(source);
+        var defaultScale = DefaultScale(source);
         var deselectedScale = (Vector2)FDeselectedScale.GetValue(source);
-        if (defaultScale == Vector2.zero) defaultScale = Vector2.one;
 
         float flash = 1f - selected;
         if (FCrestSprite.GetValue(crest) is NestedFadeGroupSpriteRenderer sprite && sprite)
@@ -1052,8 +1230,9 @@ internal sealed class PresetPanel : MonoBehaviour
             .Where(i => i.label).Select(i => (TMP_Text)i.label));
         _srcText = source.GetComponentsInChildren<TMP_Text>(true).FirstOrDefault(t => !srcLabels.Contains(t));
 
-        _presetPrompt = new PromptRow(source, "CrestPresets Prompt", PresetAction);
-        _deletePrompt = new PromptRow(source, "CrestPresets Delete Prompt", DeleteAction);
+        _presetPrompt = new PromptRow(source, "CrestPresets Prompt");
+        _deletePrompt = new PromptRow(source, "CrestPresets Delete Prompt");
+        _movePrompt = new PromptRow(source, "CrestPresets Move Prompt", HeroActionButton.UP);
         RefreshPrompt();
     }
 
@@ -1063,14 +1242,18 @@ internal sealed class PresetPanel : MonoBehaviour
     /// </summary>
     private void LayoutPrompts()
     {
-        if (!_promptSource || (_presetPrompt is not { Visible: true } && _deletePrompt is not { Visible: true })) return;
+        if (!_promptSource) return;
+        var visible = new[] { _presetPrompt, _deletePrompt, _movePrompt }.Where(p => p is { Visible: true }).ToList();
+        if (visible.Count == 0) return;
         float row = 0f;
         if (_srcIcon && _srcIcon!.sprite) row = _srcIcon.bounds.size.y * PromptRowFactor;
         if (row <= 0.0001f && _srcText) row = WorldTextBounds(_srcText!).size.y * 1.8f;
         if (row <= 0.0001f) row = 0.8f;
 
-        _presetPrompt?.Place(_promptSource!.transform, _srcIcon, _srcText, row);
-        _deletePrompt?.Place(_promptSource!.transform, _srcIcon, _srcText, row * 2f);
+        for (int i = 0; i < visible.Count; i++)
+        {
+            visible[i]!.Place(_promptSource!.transform, _srcIcon, _srcText, row * (i + 1));
+        }
     }
 
     private sealed class PromptRow
@@ -1081,7 +1264,8 @@ internal sealed class PresetPanel : MonoBehaviour
         private readonly List<MenuButtonIcon> _buttons = new();
         private readonly SpriteRenderer? _icon;
 
-        public PromptRow(NestedFadeGroupBase source, string name, Platform.MenuActions action)
+        /// <param name="button">For a button that is not one of the four menu actions; those are set in Show.</param>
+        public PromptRow(NestedFadeGroupBase source, string name, HeroActionButton? button = null)
         {
             _object = Instantiate(source.gameObject, source.transform.parent);
             _object.name = name;
@@ -1101,10 +1285,9 @@ internal sealed class PresetPanel : MonoBehaviour
             var iconLabels = new HashSet<TMP_Text>();
             foreach (var icon in _object.GetComponentsInChildren<MenuButtonIcon>(true))
             {
-                icon.menuAction = action;
-                icon.RefreshButtonIcon();
-                _buttons.Add(icon);
                 if (!_icon) _icon = icon.GetComponent<SpriteRenderer>();
+                if (button.HasValue) ReplaceIcon(icon, button.Value);
+                else _buttons.Add(icon);
             }
             foreach (var icon in _object.GetComponentsInChildren<ActionButtonIconBase>(true))
             {
@@ -1112,7 +1295,18 @@ internal sealed class PresetPanel : MonoBehaviour
             }
             _texts = _object.GetComponentsInChildren<TMP_Text>(true).Where(t => !iconLabels.Contains(t)).ToList();
             _fade = _object.GetComponent<NestedFadeGroupBase>();
-            if (_buttons.Count == 0) CrestPresetsPlugin.Log.LogWarning("Prompt clone has no MenuButtonIcon; button glyph may be wrong.");
+            if (!_icon) CrestPresetsPlugin.Log.LogWarning("Prompt clone has no MenuButtonIcon; button glyph may be wrong.");
+        }
+
+        /// <summary>MenuButtonIcon only knows the menu actions; ActionButtonIcon is the game's version for any button.</summary>
+        private static void ReplaceIcon(MenuButtonIcon old, HeroActionButton button)
+        {
+            var owner = old.gameObject;
+            var (label, container, live) = (old.label, old.textContainer, old.liveUpdate);
+            DestroyImmediate(old);
+            var icon = owner.AddComponent<ActionButtonIcon>();
+            (icon.label, icon.textContainer, icon.liveUpdate) = (label, container, live);
+            icon.SetAction(button);
         }
 
         public bool Exists => _object;
@@ -1123,7 +1317,7 @@ internal sealed class PresetPanel : MonoBehaviour
             if (_object) _object.SetActive(false);
         }
 
-        public void Show(bool show, Platform.MenuActions action, string text)
+        public void Show(bool show, string text, Platform.MenuActions action = Platform.MenuActions.None)
         {
             if (!_object) return;
             _object.SetActive(show);

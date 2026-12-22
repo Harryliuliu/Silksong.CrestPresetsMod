@@ -17,7 +17,7 @@ public class CrestPresetsPlugin : BaseUnityPlugin, ISaveDataMod<PresetSaveData>
 {
     public const string Id = "io.github.harryliuliu.crestpresets";
     public const string Name = "CrestPresets";
-    public const string Version = "0.4.1";
+    public const string Version = "0.5.0";
 
     private const int HotkeyCount = 3;
 
@@ -194,6 +194,11 @@ internal static class Text
 
     public static string Presets => Zh ? "切换预设" : "Change Preset";
     public static string HoldToSave => Zh ? "保存预设" : "Save Preset";
+    public static string PickUp => Zh ? "移动预设" : "Move Preset";
+    public static string PutDown => Zh ? "放下预设" : "Put Down Preset";
+    public static string Carrying => Zh
+        ? "左右移动，确认放下\n返回则放回原处"
+        : "Left/right to move, confirm to put down\nCancel to put it back";
     public static string HoldToDelete => Zh ? "删除预设" : "Delete Preset";
 
     /// <param name="hasGlyph">Whether the font that will show the label has a character.</param>
