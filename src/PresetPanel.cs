@@ -83,6 +83,7 @@ internal sealed class PresetPanel : MonoBehaviour
     private static readonly FieldInfo FSlotEquipAnim = AccessTools.Field(SlotType, "_equipAnim");
     private static readonly FieldInfo FSlotSavedEvent = AccessTools.Field(SlotType, "OnSetEquipSaved");
     private static readonly MethodInfo MSlotUpdateDisplay = AccessTools.Method(SlotType, "UpdateSlotDisplay");
+    private static readonly FieldInfo FSlotLastUpdate = AccessTools.Field(SlotType, "lastUpdate");
 
     private static readonly FieldInfo FFloatingConfig = AccessTools.Field(typeof(InventoryFloatingToolSlots), "currentConfig");
     private static readonly MethodInfo MFloatingEvaluate = AccessTools.Method(typeof(InventoryFloatingToolSlots), "Evaluate");
@@ -419,6 +420,7 @@ internal sealed class PresetPanel : MonoBehaviour
         if (_crest)
         {
             _crest!.GetEquippedForSlots(); // back to the crest's real loadout
+            if (_crest.gameObject.activeInHierarchy) RefreshSlotDisplay(_crest.GetSlots()); // otherwise the game does it on opening
             if (!silent)
             {
                 foreach (var other in Get<List<InventoryToolCrest>>(FUnlockedCrests))
@@ -666,6 +668,8 @@ internal sealed class PresetPanel : MonoBehaviour
         var snap = Set.Get(_index);
         FillSlots(_crest!, snap, animate);
         FillShared(snap, animate);
+        RefreshSlotDisplay(_crest!.GetSlots());
+        RefreshSlotDisplay(_sharedSlots.Select(p => p.Slot));
         UpdateInfo(notice);
     }
 
@@ -697,13 +701,18 @@ internal sealed class PresetPanel : MonoBehaviour
         }
     }
 
-    /// <summary>The game colours each slot by its type in UpdateSlotDisplay; copies need one call to get it.</summary>
+    /// <summary>
+    /// SetEquipped only changes a slot's icon. The rest that depends on the tool (how many are left, poison tint) and
+    /// the colour of the slot type are set in the game's UpdateSlotDisplay. Call this once all slots are filled.
+    /// </summary>
     private static void RefreshSlotDisplay(IEnumerable<InventoryToolCrestSlot> slots)
     {
         if (MSlotUpdateDisplay == null) return;
         foreach (var slot in slots)
         {
-            if (slot) MSlotUpdateDisplay.Invoke(slot, new object[] { true });
+            if (!slot) continue;
+            FSlotLastUpdate?.SetValue(slot, -1); // it skips a second call in the same frame, but the tool may have changed since
+            MSlotUpdateDisplay.Invoke(slot, new object[] { true });
         }
     }
 
@@ -930,7 +939,7 @@ internal sealed class PresetPanel : MonoBehaviour
     private void FillThumb(InventoryToolCrest thumb, int page)
     {
         FillSlots(thumb, Set.Get(page), animate: false);
-        RefreshSlotDisplay(thumb.GetSlots()); // slot colours by type, like the game's own crests
+        RefreshSlotDisplay(thumb.GetSlots());
     }
 
     private void EnsureThumbPool(InventoryToolCrest crest)
@@ -1223,7 +1232,6 @@ internal sealed class PresetPanel : MonoBehaviour
             twin.ItemFlashAmount = 0f;
             _sharedSlots.Add((twin, id));
         }
-        RefreshSlotDisplay(_sharedSlots.Select(p => p.Slot));
     }
 
     private void BuildShared(InventoryFloatingToolSlots extra, object config, Array slots)
